@@ -2,13 +2,13 @@
 
 HotelAI is a fork of [Rakazo](https://github.com/elie222/rakazo) (Apache-2.0), used as a starter kit.
 
-| | |
-|---|---|
-| Upstream repo | https://github.com/elie222/rakazo |
-| Forked from | tag `v0.30.0` (Release v0.30.0, Dec 14 2026) |
-| Upstream commit | `4288e398707f98bfbcfbc80370cf66c2c575569a` |
-| Fork date | 2026-12-15 |
-| Our default branch | `main` (created from `v0.30.0`) |
+|                    |                                              |
+| ------------------ | -------------------------------------------- |
+| Upstream repo      | https://github.com/elie222/rakazo            |
+| Forked from        | tag `v0.30.0` (Release v0.30.0, Dec 14 2026) |
+| Upstream commit    | `4288e398707f98bfbcfbc80370cf66c2c575569a`   |
+| Fork date          | 2026-12-15                                   |
+| Our default branch | `main` (created from `v0.30.0`)              |
 
 ## Merge policy
 
