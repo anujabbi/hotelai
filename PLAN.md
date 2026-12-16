@@ -14,7 +14,7 @@ Run on 2026-12-15 in WSL2 Ubuntu (Node 24, Docker Desktop, `pnpm test --maxWorke
   - `infra/updater/src/model-catalog-workflow.test.ts`
   - `packages/testkit/src/infra/compose-installer-smoke.test.ts`
   - `apps/desktop/src/main/updates/release-feed.test.ts`
-- `pnpm test:integration`: not run yet
+- `pnpm test:integration` (`taskset -c 0-5`): 250 files / 2,093 tests, all pass (~12 min), including all 242 `*.postgres.test.ts` RLS/database suites
 
 A change is a regression only if it fails a test outside this list.
 

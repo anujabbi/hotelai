@@ -61,10 +61,11 @@ HotelAI does not use.
 pnpm lint
 pnpm check
 pnpm test --maxWorkers=4 2>&1 | tee test-results.txt   # full suite, ~10 min
-pnpm test:integration                                  # needs Docker
+taskset -c 0-5 pnpm test:integration                   # needs Docker, ~12 min
 ```
 
-`stderr` lines with ERROR/WARN during tests are expected logging, not failures. Compare
+`taskset` caps the CPUs Vitest sees, since this command takes no worker limit and 15 parallel
+database suites overflow WSL memory. Stop `pnpm dev` first. `stderr` lines with ERROR/WARN during tests are expected logging, not failures. Compare
 failures with the known list in `PLAN.md` §0. Day to day, run only the tests that cover a
 change (e.g. `pnpm exec vitest run packages/<pkg>/src/<area>`).
 
