@@ -2,6 +2,22 @@
 
 > **Status: skeleton.** To be written in the spec session (plan with an LLM against `docs/`, `packages/db/prisma/schema.prisma` and the oRPC routes) before any code is generated. Background: the project docs "Core customer ask — requirements & feasibility" and "Fork decision: OpenMausBot vs Rakazo".
 
+## 0. Baseline (Rakazo v0.30.0, before any HotelAI change)
+
+Run on 2026-12-15 in WSL2 Ubuntu (Node 24, Docker Desktop, `pnpm test --maxWorkers=4`).
+
+- `pnpm lint`: no errors (53 warnings, 39 infos in upstream code)
+- `pnpm check`: 25/25 packages pass
+- `pnpm test`: 2,165 files / 37,920 tests pass. **5 files (44 tests) fail; all are upstream maintainer tooling, not product code. Treat as known failures and do not fix:**
+  - `.agents/skills/pr-watch/pr-digest.test.ts`
+  - `packages/testkit/src/screenshots/playwright-artifact-publication.test.ts`
+  - `infra/updater/src/model-catalog-workflow.test.ts`
+  - `packages/testkit/src/infra/compose-installer-smoke.test.ts`
+  - `apps/desktop/src/main/updates/release-feed.test.ts`
+- `pnpm test:integration`: not run yet
+
+A change is a regression only if it fails a test outside this list.
+
 ## 1. Goal & scope
 
 Clickable demo first (target 2–3 weeks), then a single-family pilot.
