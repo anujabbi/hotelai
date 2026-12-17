@@ -1,0 +1,94 @@
+# HotelAI CI/CD: check every push and pull request; deploy main to the demo server once checks pass.
+# Setup: docs/hotelai/CICD.md. Upstream Rakazo workflows in this folder are disabled in GitHub.
+name: HotelAI CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      full_tests:
+        description: Run the whole unit suite instead of only tests related to the change
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hotelai-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Upstream maintainer tooling that fails outside Rakazo's own repo (PLAN.md §0).
+  KNOWN_FAILURES: >-
+    --exclude .agents/skills/pr-watch/pr-digest.test.ts
+    --exclude packages/testkit/src/screenshots/playwright-artifact-publication.test.ts
+    --exclude infra/updater/src/model-catalog-workflow.test.ts
+    --exclude packages/testkit/src/infra/compose-installer-smoke.test.ts
+    --exclude apps/desktop/src/main/updates/release-feed.test.ts
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-workspace
+        with:
+          turbo: check
+      - name: Lint
+        run: pnpm lint
+      - name: Type check
+        run: pnpm check
+      - name: Unit tests
+        env:
+          FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.full_tests }}
+          # The commit to compare against: the previous main for a push, the base for a pull request.
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$FULL" == "true" || -z "$BASE" || "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            pnpm test $KNOWN_FAILURES
+          else
+            # Only the tests that import a file changed since BASE.
+            pnpm exec vitest run --changed "$BASE" --passWithNoTests $KNOWN_FAILURES
+          fi
+
+  deploy:
+    needs: checks
+    # Skipped until the demo server exists and DEMO_SSH_HOST is set (docs/hotelai/CICD.md).
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEMO_SSH_HOST != ''
+    runs-on: ubuntu-latest
+    environment: demo
+    # The server builds the images and rolls containers one at a time; see infra/compose/deploy-main.sh.
+    timeout-minutes: 90
+    concurrency:
+      group: hotelai-deploy-demo
+      cancel-in-progress: false
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEMO_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEMO_SSH_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_PRIVATE_KEY" || { echo "DEMO_SSH_PRIVATE_KEY is not set" >&2; exit 1; }
+          test -n "$SSH_KNOWN_HOSTS" || { echo "DEMO_SSH_KNOWN_HOSTS is not set" >&2; exit 1; }
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/deploy"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/deploy" "$HOME/.ssh/known_hosts"
+          ssh-keygen -y -f "$HOME/.ssh/deploy" >/dev/null
+      - name: Deploy this commit
+        env:
+          SSH_HOST: ${{ vars.DEMO_SSH_HOST }}
+        run: |
+          # The key is restricted on the server to /usr/local/sbin/rakazo-deploy-main, which deploys
+          # only commits on origin/main and never rolls back to an older one.
+          ssh -F /dev/null -i "$HOME/.ssh/deploy" \
+            -o BatchMode=yes -o ConnectTimeout=15 -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ServerAliveInterval=60 \
+            "deploy@$SSH_HOST" "deploy-main $GITHUB_SHA"

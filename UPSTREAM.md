@@ -24,4 +24,11 @@ HotelAI is a fork of [Rakazo](https://github.com/elie222/rakazo) (Apache-2.0), u
 
 ## Upstream files we have changed
 
-_None yet._
+_None yet._ New files only: `PLAN.md`, `UPSTREAM.md`, `docs/hotelai/`, `scripts/hotelai/`,
+`.github/workflows/hotelai-cicd.yml`.
+
+## Upstream CI workflows
+
+Rakazo's workflows in `.github/workflows/` are kept (upstream tests read some of them) but
+**disabled in GitHub** (`docs/hotelai/CICD.md` step 1). After every upstream merge, disable any new
+upstream workflow the same way.

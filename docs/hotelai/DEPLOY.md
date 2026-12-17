@@ -184,11 +184,10 @@ sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml exe
   node -e "fetch('http://127.0.0.1:3100/internal/health').then(r=>r.text()).then(console.log)"
 ```
 
-## GitHub Actions
+## Automatic deploys
 
-The fork carries Rakazo's 33 CI workflows, including macOS, Windows and Xcode jobs that bill at
-higher rates on a private repository and expect Rakazo's own secrets and runners. Until we add our
-own CI, keep Actions disabled: GitHub → Settings → Actions → General → **Disable actions**.
+To deploy every green push to `main` automatically, set up CI/CD with [CICD.md](./CICD.md). It
+replaces the manual update command in step 8.
 
 ## Before the pilot (real client data)
 
