@@ -82,18 +82,15 @@ ssh -i ~/.ssh/hotelai_ci deploy@<server-ip> deploy-main
 
 ### 4. Give GitHub the key and the server address
 
-1. Get the server's host key so GitHub can verify it's talking to your server:
+Create a `demo` environment in GitHub (**Settings → Environments → New environment** → `demo`),
+then set its secrets from Ubuntu with `gh`, so the private key goes straight from the file to GitHub:
 
-   ```bash
-   ssh-keyscan -t ed25519 <server-ip>
-   ```
-
-2. GitHub → `anujabbi/hotelai` → **Settings → Environments → New environment** → name it `demo`.
-3. In the `demo` environment, add:
-   - **Secret** `DEMO_SSH_PRIVATE_KEY`: the whole output of `cat ~/.ssh/hotelai_ci`, including
-     the `BEGIN` and `END` lines.
-   - **Secret** `DEMO_SSH_KNOWN_HOSTS`: the line printed by `ssh-keyscan`.
-   - **Variable** `DEMO_SSH_HOST`: the server's IP address (or its domain, once it has one).
+```bash
+cd ~/src/hotelai
+gh secret set DEMO_SSH_PRIVATE_KEY --env demo -R anujabbi/hotelai < ~/.ssh/hotelai_ci
+ssh-keyscan -t ed25519 <server-ip> 2>/dev/null | gh secret set DEMO_SSH_KNOWN_HOSTS --env demo -R anujabbi/hotelai
+gh variable set DEMO_SSH_HOST --env demo -R anujabbi/hotelai --body <server-ip>
+```
 
 Until `DEMO_SSH_HOST` is set, the workflow runs checks only and skips the deploy.
 

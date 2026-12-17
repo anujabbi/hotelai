@@ -47,13 +47,12 @@ curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/doc
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
 apt-get update && apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-# A key-only deploy user that can run Docker through sudo without a password
+# A key-only deploy user with passwordless sudo (logins are SSH-key-only after hardening)
 adduser --disabled-password --gecos "" deploy
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 cp /root/.ssh/authorized_keys /home/deploy/.ssh/ && chown deploy:deploy /home/deploy/.ssh/authorized_keys
 usermod -aG sudo deploy
-echo "deploy ALL=(root) NOPASSWD: /usr/bin/docker" > /etc/sudoers.d/deploy-docker && chmod 440 /etc/sudoers.d/deploy-docker
-passwd deploy   # a strong password, needed for other sudo commands
+echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy && visudo -c
 install -d -o deploy -g deploy /srv/rakazo
 ```
 
@@ -82,9 +81,12 @@ cd /srv/rakazo
 
 ## 4. Harden the host
 
-Still as `deploy`, in `/srv/rakazo` (keep the provider's web console open in case SSH breaks):
+The script needs a real SSH session (`SSH_CONNECTION`), so run it over SSH, not from the provider's
+web console. Keep the web console open in case SSH breaks:
 
 ```bash
+ssh deploy@<server-ip>
+cd /srv/rakazo
 sudo --preserve-env=SSH_CONNECTION DEPLOY_USER=deploy bash infra/compose/harden-host.sh
 sudo install -m 0644 infra/compose/docker-daemon.json /etc/docker/daemon.json
 sudo systemctl restart docker
@@ -130,7 +132,26 @@ curl --fail https://demo.yourcompany.com/health
 ```
 
 The first build takes 10–20 minutes. Caddy gets the HTTPS certificate automatically once DNS
-points at the server. Then open the site, sign up with an allowlisted email, and verify it.
+points at the server.
+
+**Without a domain yet**, use `<ip-with-dashes>.sslip.io` as `--host` (for example
+`209-38-131-92.sslip.io`): it resolves to the server and gets a real certificate.
+
+**Accounts.** Allowlisted signup needs working email (step 5). Until email is configured, set
+`SIGNUPS_ENABLED=false` in `.env` and create your account on the server; the password is typed into
+your own SSH session and never stored in a file:
+
+```bash
+cd /srv/rakazo
+read -r -p "Account email: " OWNER_EMAIL
+read -r -s -p "Account password (at least 16 characters): " OWNER_PASSWORD; echo
+export OWNER_EMAIL OWNER_PASSWORD
+sudo -E docker compose --env-file .env -f infra/compose/docker-compose.prod.yml exec \
+  -e OWNER_EMAIL -e OWNER_PASSWORD api node dist/cli/bootstrap-owner.js
+unset OWNER_EMAIL OWNER_PASSWORD
+```
+
+Once email works, set `SIGNUPS_ENABLED=true` and invited people can sign up themselves.
 
 To invite someone later, add their email to `SIGNUP_ALLOWLIST` in `.env` and run
 `sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d --wait --pull never`.
