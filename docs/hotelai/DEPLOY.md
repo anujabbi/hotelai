@@ -1,0 +1,202 @@
+# Deploying HotelAI
+
+HotelAI runs on one Linux VM with Rakazo's production Compose stack
+(`infra/compose/docker-compose.prod.yml`): Postgres, migrations, API, worker, web and Caddy for
+automatic HTTPS. Upstream reference: `docs/self-host-production.md`, `docs/self-host-backups.md`.
+
+**Why not Render or Railway:** their one-click templates deploy Rakazo's published image, not this
+repository, and connect to Postgres as the owner, so row-level security (tenant isolation) is off.
+The Compose stack builds from our checkout and connects as `rakazo_app`, so RLS is enforced.
+
+## Stages
+
+|                    | Demo server                                    | Pilot / production                                       |
+| ------------------ | ---------------------------------------------- | -------------------------------------------------------- |
+| Data               | Fictional hotel family, synthetic metrics only | Real client data (night audits, QuickBooks, brand SOPs)  |
+| Who signs in       | You plus a few invited prospects               | Client family members                                    |
+| Must be done first | Steps below                                    | Everything below **plus** the pilot checklist at the end |
+
+Never put real client data on the demo server.
+
+## What you need
+
+1. **A domain** you control, for example `demo.yourcompany.com` (demo) and `app.yourcompany.com` (pilot).
+2. **A cloud VM**: Ubuntu 24.04 LTS, 4 vCPU, **8 GB RAM**, 80+ GB disk, US region (DigitalOcean,
+   Hetzner US, or similar). Turn on the provider's automatic backups/snapshots.
+3. **A model key** owned by the company: `ANTHROPIC_API_KEY` or `OPENROUTER_API_KEY`.
+4. **Transactional email** for verification and password reset: a [Resend](https://resend.com)
+   API key with your domain verified (`EMAIL_PROVIDER=resend`), or any SMTP URL (`SMTP_URL`).
+   Without email, invited users can't verify their address.
+5. **Your SSH key** (`ssh-keygen -t ed25519` in Ubuntu/WSL if you don't have one).
+
+## 1. Create the server and point the domain
+
+1. Create the VM with your SSH key. Note its public IPv4 (and IPv6 if any).
+2. At your DNS provider, add an `A` record (and `AAAA` for IPv6) for `demo.yourcompany.com` → the VM.
+3. In the cloud firewall (if the provider has one), allow inbound TCP 22, 80, 443 and UDP 443 only.
+
+## 2. Prepare the server
+
+SSH in as root (`ssh root@<server-ip>`) and run:
+
+```bash
+# Updates, git, and Docker Engine from Docker's own repository
+apt-get update && apt-get -y upgrade && apt-get install -y git ca-certificates curl
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+apt-get update && apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+# A key-only deploy user that can run Docker through sudo without a password
+adduser --disabled-password --gecos "" deploy
+install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
+cp /root/.ssh/authorized_keys /home/deploy/.ssh/ && chown deploy:deploy /home/deploy/.ssh/authorized_keys
+usermod -aG sudo deploy
+echo "deploy ALL=(root) NOPASSWD: /usr/bin/docker" > /etc/sudoers.d/deploy-docker && chmod 440 /etc/sudoers.d/deploy-docker
+passwd deploy   # a strong password, needed for other sudo commands
+install -d -o deploy -g deploy /srv/rakazo
+```
+
+From your own machine, check that `ssh deploy@<server-ip>` works **before** continuing. The
+hardening step disables root and password logins.
+
+## 3. Get the code onto the server
+
+The repository is private, so give the server a read-only **deploy key**. As `deploy`:
+
+```bash
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/github_hotelai -C "hotelai-server"
+cat ~/.ssh/github_hotelai.pub
+printf 'Host github.com\n  IdentityFile ~/.ssh/github_hotelai\n  IdentitiesOnly yes\n' >> ~/.ssh/config
+```
+
+In GitHub → `anujabbi/hotelai` → **Settings → Deploy keys → Add deploy key**, paste the public
+key, and leave **Allow write access off**. Then:
+
+```bash
+git clone git@github.com:anujabbi/hotelai.git /srv/rakazo
+cd /srv/rakazo
+```
+
+(`/srv/rakazo` is the path Rakazo's deploy and backup scripts expect by default.)
+
+## 4. Harden the host
+
+Still as `deploy`, in `/srv/rakazo` (keep the provider's web console open in case SSH breaks):
+
+```bash
+sudo --preserve-env=SSH_CONNECTION DEPLOY_USER=deploy bash infra/compose/harden-host.sh
+sudo install -m 0644 infra/compose/docker-daemon.json /etc/docker/daemon.json
+sudo systemctl restart docker
+```
+
+Then open a **new** SSH session as `deploy` to confirm you can still log in. Reboot once if a
+kernel update was installed (`sudo reboot`).
+
+## 5. Create the production settings
+
+The server has no Node.js, so run the generator in a throwaway Node container:
+
+```bash
+cd /srv/rakazo
+sudo docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w node:24-alpine \
+  node scripts/hotelai/gen-env.mjs --production \
+  --host demo.yourcompany.com --allow you@yourcompany.com,prospect@example.com
+```
+
+This writes `.env` (mode 600) with fresh secrets, the public origins, **invite-only signup**
+(`SIGNUP_ALLOWLIST`), bot computers off (`SANDBOX_PROVIDER=none`), and `NODE_ENV=production`. Then
+add the model and email settings with `nano .env`:
+
+```env
+ANTHROPIC_API_KEY=...        # or OPENROUTER_API_KEY=...
+EMAIL_PROVIDER=resend
+EMAIL_API_KEY=...
+EMAIL_FROM=HotelAI <no-reply@yourcompany.com>
+```
+
+Copy `ENCRYPTION_KEY` and `POSTGRES_PASSWORD` into your password manager. Without
+`ENCRYPTION_KEY`, encrypted data (connector credentials, secrets) cannot be recovered from a backup.
+Never commit `.env`.
+
+## 6. First deploy
+
+```bash
+cd /srv/rakazo
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml pull --ignore-buildable
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml build --build-arg GIT_SHA="$(git rev-parse HEAD)"
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d --wait --pull never
+curl --fail https://demo.yourcompany.com/health
+```
+
+The first build takes 10–20 minutes. Caddy gets the HTTPS certificate automatically once DNS
+points at the server. Then open the site, sign up with an allowlisted email, and verify it.
+
+To invite someone later, add their email to `SIGNUP_ALLOWLIST` in `.env` and run
+`sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d --wait --pull never`.
+
+## 7. Backups
+
+Install Rakazo's verified nightly backup (database dump plus app data, three copies kept in
+`/var/backups/rakazo`):
+
+```bash
+cd /srv/rakazo
+sudo install -m 755 infra/compose/backup-prod.sh /usr/local/sbin/rakazo-backup
+sudo install -m 644 infra/systemd/rakazo-backup.service infra/systemd/rakazo-backup.timer /etc/systemd/system/
+sudo install -d -m 700 /etc/rakazo
+printf 'RAKAZO_DEPLOY_DIR=/srv/rakazo\n' | sudo tee /etc/rakazo/backup.env >/dev/null
+sudo chmod 600 /etc/rakazo/backup.env
+sudo systemctl daemon-reload && sudo systemctl enable --now rakazo-backup.timer
+sudo systemctl start rakazo-backup.service && sudo journalctl -u rakazo-backup.service -n 20
+```
+
+Local backups don't survive losing the server. The provider's snapshots cover that for the demo;
+for the pilot, also copy encrypted backups off-site (see `docs/self-host-backups.md`).
+
+## 8. Updating to the latest `main`
+
+Rakazo's deploy script does zero-downtime rollouts: it starts new containers beside the old ones,
+waits for health and rolls back on failure. One-time setup:
+
+```bash
+printf 'RAKAZO_DEPLOY_DIR=/srv/rakazo\nRAKAZO_DEPLOY_IMAGE=\n' | sudo tee /etc/rakazo/deploy.env >/dev/null
+sudo chmod 644 /etc/rakazo/deploy.env
+```
+
+(`RAKAZO_DEPLOY_IMAGE=` empty means "build on the server"; we don't publish images from CI yet.)
+Then, for each deploy:
+
+```bash
+cd /srv/rakazo && bash infra/compose/deploy-main.sh
+```
+
+It deploys `origin/main`, so merge to `main` and push first. Migrations run before the new code
+starts and must keep working with the previous release (see `AGENTS.md`).
+
+## Troubleshooting
+
+```bash
+cd /srv/rakazo
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml ps
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml logs --tail 100 api worker web caddy
+sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml exec api \
+  node -e "fetch('http://127.0.0.1:3100/internal/health').then(r=>r.text()).then(console.log)"
+```
+
+## GitHub Actions
+
+The fork carries Rakazo's 33 CI workflows, including macOS, Windows and Xcode jobs that bill at
+higher rates on a private repository and expect Rakazo's own secrets and runners. Until we add our
+own CI, keep Actions disabled: GitHub → Settings → Actions → General → **Disable actions**.
+
+## Before the pilot (real client data)
+
+- [ ] Security pass on our diff: RLS on every new table, the `runAsSystem` call sites that touch our
+  tables, secret leakage, SSRF (see the fork decision memo)
+- [ ] Cross-tenant isolation tests pass; each hotel family is its own Organization and Space
+- [ ] Outbound messaging tools always ask for approval (never auto-judged)
+- [ ] Off-site encrypted backups, and one test restore onto a fresh server
+- [ ] Separate server and domain from the demo; demo data never copied across
+- [ ] Customer agreement covers data processing; franchise agreements allow sharing brand SOPs
+- [ ] Monitoring/alerts (`docs/self-host-observability.md`) and an upgrade/rollback routine

@@ -72,3 +72,7 @@ change (e.g. `pnpm exec vitest run packages/<pkg>/src/<area>`).
 ## Kickoff prompt for the coding agent (after PLAN.md is written)
 
 > Read PLAN.md, UPSTREAM.md, CLAUDE.md and CONTRIBUTING.md. Implement every unchecked item in PLAN.md on a new branch off `main`. Put new code in new modules (`packages/hotel-*`, new migrations) and list any upstream file you change in UPSTREAM.md. After each item run `pnpm lint`, `pnpm check` and the tests covering the change, fix regressions (ignore the known failures in PLAN.md §0), and tick the item in PLAN.md. Every new table needs `spaceId` and RLS policies matching Rakazo's, with cross-tenant tests written first. Once the code is done, start the app and verify the new UI and API flows end to end in the browser. Never read or print `.env` values. Keep going until every item is verified.
+
+## Deploying
+
+See [DEPLOY.md](./DEPLOY.md) for the demo and production server.
