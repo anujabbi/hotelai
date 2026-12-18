@@ -232,3 +232,42 @@ replaces the manual update command in step 8.
 - [ ] Separate server and domain from the demo; demo data never copied across
 - [ ] Customer agreement covers data processing; franchise agreements allow sharing brand SOPs
 - [ ] Monitoring/alerts (`docs/self-host-observability.md`) and an upgrade/rollback routine
+
+## Pausing and restoring the demo server
+
+A powered-off Droplet is still billed in full. To pause, snapshot it and delete it:
+
+1. Pause CI deploys (from Ubuntu): `gh variable delete DEMO_SSH_HOST --env demo -R anujabbi/hotelai`
+2. On the server: `sudo poweroff`. In DigitalOcean, check the Droplet shows **Off**.
+3. Droplet → **Backups & Snapshots → Take Snapshot** (named like `hotelai-demo-YYYY-MM-DD`); wait
+   until it shows a size.
+4. Droplet → **Actions → Destroy**, leaving the snapshot **unchecked** so it is kept.
+
+To restore:
+
+1. **Create → Droplets → Choose an image → Snapshots** → the latest `hotelai-demo-…` snapshot. Same
+   size (4 vCPU / 8 GB), SSH key `anuj-wsl`, weekly backups, name `hotelai-demo`. Note the new IP.
+2. **Networking → Firewalls → `hotelai-web` → Droplets** → add `hotelai-demo`.
+3. The SSH host key comes back unchanged, but the IP is new, so remove the old one locally:
+   `ssh-keygen -R <old-ip>`, then `ssh deploy@<new-ip>`.
+4. On the server, point the app at the new address (skip if a real domain's DNS was updated instead):
+
+   ```bash
+   cd /srv/rakazo
+   OLD=<old-ip-with-dashes>.sslip.io NEW=<new-ip-with-dashes>.sslip.io
+   sed -i "s/$OLD/$NEW/g" .env
+   sudo docker compose --env-file .env -f infra/compose/docker-compose.prod.yml up -d --wait --pull never
+   curl --fail "https://$NEW/health"
+   ```
+
+   Caddy gets a new certificate for the new address automatically.
+5. Re-enable CI deploys (from Ubuntu):
+
+   ```bash
+   ssh-keyscan -t ed25519 <new-ip> 2>/dev/null | gh secret set DEMO_SSH_KNOWN_HOSTS --env demo -R anujabbi/hotelai
+   gh variable set DEMO_SSH_HOST --env demo -R anujabbi/hotelai --body <new-ip>
+   ```
+
+Everything else (the deploy user, keys, firewall, backups timer, `.env` secrets, the database) is in
+the snapshot. The first restore after a pause: Dec 17, 2026 snapshot `hotelai-demo-2026-12-17`
+(old IP 209.38.131.92, old host `209-38-131-92.sslip.io`).
