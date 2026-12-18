@@ -96,7 +96,15 @@ The script turns the firewall on with a **3-minute safety timer**: it prints a
 `sudo --preserve-env=SSH_CONNECTION /usr/local/sbin/rakazo-firewall-change confirm <token>` line.
 Within 3 minutes, open a **new** SSH session as `deploy` and run that line there. If you don't, the
 firewall change is rolled back automatically (`sudo ufw status` shows `inactive`); just run the
-script again. Reboot once if a
+script again.
+
+On Ubuntu 24.04 the SSH service is `ssh.service`, but the script's fail2ban jail watches
+`sshd.service`, so it never sees failed logins. Fix it once:
+
+````bash
+echo 'journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd' | sudo tee -a /etc/fail2ban/jail.d/sshd.local
+sudo systemctl restart fail2ban && sleep 5 && sudo fail2ban-client status sshd | grep "Journal matches"
+``` Reboot once if a
 kernel update was installed (`sudo reboot`).
 
 ## 5. Create the production settings
@@ -108,7 +116,7 @@ cd /srv/rakazo
 sudo docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/w -w /w node:24-alpine \
   node scripts/hotelai/gen-env.mjs --production \
   --host demo.yourcompany.com --allow you@yourcompany.com,prospect@example.com
-```
+````
 
 This writes `.env` (mode 600) with fresh secrets, the public origins, **invite-only signup**
 (`SIGNUP_ALLOWLIST`), bot computers off (`SANDBOX_PROVIDER=none`), and `NODE_ENV=production`. Then
