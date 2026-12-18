@@ -92,7 +92,11 @@ sudo install -m 0644 infra/compose/docker-daemon.json /etc/docker/daemon.json
 sudo systemctl restart docker
 ```
 
-Then open a **new** SSH session as `deploy` to confirm you can still log in. Reboot once if a
+The script turns the firewall on with a **3-minute safety timer**: it prints a
+`sudo --preserve-env=SSH_CONNECTION /usr/local/sbin/rakazo-firewall-change confirm <token>` line.
+Within 3 minutes, open a **new** SSH session as `deploy` and run that line there. If you don't, the
+firewall change is rolled back automatically (`sudo ufw status` shows `inactive`); just run the
+script again. Reboot once if a
 kernel update was installed (`sudo reboot`).
 
 ## 5. Create the production settings
