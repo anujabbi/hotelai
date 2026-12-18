@@ -59,8 +59,7 @@ jobs:
 
   deploy:
     needs: checks
-    # Skipped until the demo server exists and DEMO_SSH_HOST is set (docs/hotelai/CICD.md).
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.DEMO_SSH_HOST != ''
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: demo
     # The server builds the images and rolls containers one at a time; see infra/compose/deploy-main.sh.
@@ -69,7 +68,20 @@ jobs:
       group: hotelai-deploy-demo
       cancel-in-progress: false
     steps:
+      # Environment variables are only readable inside the job, so the "is a server configured?"
+      # check lives here rather than in the job's `if`.
+      - name: Check the demo server is configured
+        id: target
+        env:
+          SSH_HOST: ${{ vars.DEMO_SSH_HOST }}
+        run: |
+          if [ -n "$SSH_HOST" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::DEMO_SSH_HOST is not set in the demo environment; skipping deploy (docs/hotelai/CICD.md)."
+          fi
       - name: Configure SSH
+        if: steps.target.outputs.configured == 'true'
         env:
           SSH_PRIVATE_KEY: ${{ secrets.DEMO_SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.DEMO_SSH_KNOWN_HOSTS }}
@@ -82,6 +94,7 @@ jobs:
           chmod 600 "$HOME/.ssh/deploy" "$HOME/.ssh/known_hosts"
           ssh-keygen -y -f "$HOME/.ssh/deploy" >/dev/null
       - name: Deploy this commit
+        if: steps.target.outputs.configured == 'true'
         env:
           SSH_HOST: ${{ vars.DEMO_SSH_HOST }}
         run: |
